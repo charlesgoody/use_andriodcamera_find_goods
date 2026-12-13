@@ -3,9 +3,12 @@ import os
 
 def AutoMlFunc(file_path):
 
-    os.environ["GOOGLE_APPLICATION_CREDENTIALS"]="..\**************"
-    
-    project_id = '*************'
+    # Credentials are read by the Google client from the
+    # GOOGLE_APPLICATION_CREDENTIALS environment variable. Set it (and
+    # AUTOML_PROJECT_ID) outside the code; never commit the key file or path.
+    project_id = os.environ.get("AUTOML_PROJECT_ID", "")
+    if not project_id:
+        raise RuntimeError("Set the AUTOML_PROJECT_ID environment variable.")
     compute_region = 'us-central1'
     model_id = 'ICN1060821442219325010'
     score_threshold = '0'

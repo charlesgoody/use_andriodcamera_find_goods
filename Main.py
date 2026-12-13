@@ -2,6 +2,9 @@ import ML
 import ImageResize
 import pandas as pd
 import base64
+import os
+import socket
+import tempfile
 from socketserver import BaseRequestHandler,ThreadingTCPServer
 import cv2
 from skimage.measure import compare_ssim
@@ -32,27 +35,57 @@ def sort_by_value(d):
    backitems.sort()
    return [ backitems[i][1] for i in range(0,len(backitems))]
 
+# Limits for data received from a client. The server has no authentication,
+# so anyone who can reach the port can send data: cap the upload size and
+# drop clients that stall, instead of buffering without limit.
+MAX_IMAGE_BYTES = 10 * 1024 * 1024
+RECV_TIMEOUT_SEC = 30
+
+
+def receive_image(sock, max_bytes=MAX_IMAGE_BYTES, buf_size=10240):
+    """Read until the client shuts down its side. Returns the bytes, or None
+    if the upload is empty or larger than max_bytes."""
+    data = bytearray()
+    while True:
+        chunk = sock.recv(buf_size)
+        if not chunk:
+            break
+        data.extend(chunk)
+        if len(data) > max_bytes:
+            return None
+    return bytes(data) if data else None
+
+
 class Handler(BaseRequestHandler):
     def handle(self):
         address,pid = self.client_address
-        BUF_SIZE=10240
         print('%s connected!'%address)
-        global imagebytes
-        imagebytess = bytearray()
+        self.request.settimeout(RECV_TIMEOUT_SEC)
+        try:
+            imagebytes = receive_image(self.request)
+        except socket.timeout:
+            print('%s timed out'%address)
+            return
+        if imagebytes is None:
+            print('%s sent no image or an image over %d bytes'%(address, MAX_IMAGE_BYTES))
+            return
+        # Each connection gets its own working directory, so concurrent
+        # clients (ThreadingTCPServer) cannot overwrite each other's image.
+        workdir = tempfile.mkdtemp(prefix='find_goods_')
+        image_path = os.path.join(workdir, 'image.jpg')
+        try:
+            self.process(imagebytes, image_path, workdir)
+        finally:
+            for name in os.listdir(workdir):
+                os.remove(os.path.join(workdir, name))
+            os.rmdir(workdir)
+
+    def process(self, imagebytes, image_path, workdir):
         while True:
-            socketdata = self.request.recv(BUF_SIZE)
-            if len(socketdata)>0:
-                #print('receive=',print(socketdata))
-                print('receive')
-                imagebytess.extend(socketdata)
-            else:
                 print('get it!')
-                #server.shutdown()
-                imagebytes = imagebytess
-                with open('image.jpg','wb') as f:
+                with open(image_path,'wb') as f:
                     f.write(imagebytes)
-                    f.close
-                MLResult = ML.AutoMlFunc('image.jpg')
+                MLResult = ML.AutoMlFunc(image_path)
                 data={}
                 for result in MLResult:
                     data.update({result.display_name:result.classification.score})
@@ -90,10 +123,10 @@ class Handler(BaseRequestHandler):
                 df = pd.DataFrame(pf)
                 df['Score'] = 0
                 compare_image = CompareImage()
-                ImageResize.convertjpg('image.jpg',".\\")
+                ImageResize.convertjpg(image_path, workdir)
                 for index,row in pf.iterrows():
                     img_path=row["Imagepath"]
-                    df.loc[index,"Score"]=compare_image.compare_image('image.jpg', img_path)
+                    df.loc[index,"Score"]=compare_image.compare_image(image_path, img_path)
                 df.sort_values(by=['Score'], ascending=False,inplace=True)
                 for index,row in pf.iterrows():
                     if(index>29):
@@ -116,8 +149,10 @@ class Handler(BaseRequestHandler):
                 break
 
 if __name__ == '__main__':
-    HOST = '************'
-    PORT = 8787
+    # Set the address to listen on with FIND_GOODS_HOST (e.g. the LAN IP).
+    # Defaults to localhost so the server is not exposed by accident.
+    HOST = os.environ.get('FIND_GOODS_HOST', '127.0.0.1')
+    PORT = int(os.environ.get('FIND_GOODS_PORT', '8787'))
     ADDR = (HOST,PORT)
     server = ThreadingTCPServer(ADDR,Handler) 
     print('listening')

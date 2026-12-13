@@ -1,0 +1,18 @@
+# Python
+__pycache__/
+*.pyc
+
+# macOS
+.DS_Store
+
+# JVM crash logs contain the local user name and PATH
+hs_err_pid*.log
+replay_pid*.log
+
+# Google Cloud service-account keys and local config
+*.json.key
+*credentials*.json
+.env
+
+# Runtime files
+image.jpg
